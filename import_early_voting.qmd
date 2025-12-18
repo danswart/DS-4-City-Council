@@ -1,0 +1,148 @@
+---
+title: "Import Early Voting Data"
+format: html
+---
+
+```{r}
+#| label: build-data-paths-filenames
+
+# File paths
+data_path <- here::here("data_raw")
+
+file_dates <- c(
+"2025.12.03", "2025.12.04", "2025.12.05",
+"2025.12.08", "2025.12.09", "2025.12.10",
+"2025.12.11", "2025.12.12", "2025.12.15",
+"2025.12.16"
+)
+
+file_names <- paste0("Early Voting_InPerson_", file_dates, ".xlsx")
+file_paths <- file.path(data_path, file_names)
+```
+
+```{r}
+#| label: verify-files
+
+# Check which files exist
+files_exist <- file.exists(file_paths)
+
+file_status <- data.frame(
+file = file_names,
+exists = files_exist
+)
+
+file_status |>
+flextable::flextable() |>
+flextable::autofit()
+```
+
+```{r}
+#| label: import-merge
+
+# Import all existing files and bind into one dataframe
+valid_paths <- file_paths[files_exist]
+
+voting_raw <- purrr::map(valid_paths, \(fp) {
+readxl::read_excel(
+fp,
+col_types = "text" # Import all as text first to inspect
+)
+}) |>
+purrr::list_rbind()
+
+# Dimensions
+cat("Rows:", nrow(voting_raw), " Columns:", ncol(voting_raw), "\n")
+```
+
+```{r}
+#| label: inspect-columns
+
+# Column names and types
+col_info <- data.frame(
+column = names(voting_raw),
+class = sapply(voting_raw, class),
+n_unique = sapply(voting_raw, \(x) length(unique(x))),
+n_missing = sapply(voting_raw, \(x) sum(is.na(x))),
+example = sapply(voting_raw, \(x) as.character(x[!is.na(x)][1]))
+)
+
+col_info |>
+flextable::flextable() |>
+flextable::autofit()
+```
+
+```{r}
+#| label: check-votedate
+
+# Inspect VoteDate values for datetime parsing
+votedate_sample <- head(voting_raw$VoteDate, 20)
+
+data.frame(
+row = seq_along(votedate_sample),
+raw_value = votedate_sample,
+nchar = nchar(votedate_sample)
+) |>
+flextable::flextable() |>
+flextable::autofit()
+```
+
+```{r}
+#| label: check-hidden-chars
+
+# Check for unusual characters in all text columns
+check_chars <- function(x) {
+chars <- unlist(strsplit(paste(x, collapse = ""), ""))
+unique_chars <- unique(chars)
+non_print <- unique_chars[!grepl("[[:print:]]", unique_chars)]
+if (length(non_print) > 0) {
+paste(sprintf("\\x%02x", as.integer(charToRaw(paste(non_print, collapse = "")))), collapse = " ")
+} else {
+"none"
+}
+}
+
+char_check <- data.frame(
+column = names(voting_raw),
+hidden_chars = sapply(voting_raw, check_chars)
+)
+
+char_check |>
+flextable::flextable() |>
+flextable::autofit()
+```
+
+```{r}
+#| label: preview-data
+
+# First 10 rows
+voting_raw |>
+head(10) |>
+flextable::flextable() |>
+flextable::autofit()
+```
+
+
+```{r}
+
+voting_raw <- janitor::clean_names(voting_raw) |>
+  dplyr::mutate(
+    vote_datetime = janitor::excel_numeric_to_date(
+      as.numeric(vote_date), 
+      include_time = TRUE
+    ),
+    vote_date = as.Date(vote_datetime),
+    vote_time = format(vote_datetime, "%H:%M:%S"),
+    .after = precinct
+  ) |>
+  dplyr::relocate(vote_datetime, .after = vote_time)
+
+# First 10 rows
+voting_raw |>
+head(10) |>
+flextable::flextable() |>
+flextable::autofit()
+
+```
+
+
+
